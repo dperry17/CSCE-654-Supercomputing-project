@@ -1,6 +1,6 @@
 #include <torch/extension.h>
 
-torch::Tensor simple_spgemm_dense_cuda(
+torch::Tensor simple_spgemm_csr_cuda(
     torch::Tensor a_crow,
     torch::Tensor a_col,
     torch::Tensor a_values,
@@ -19,7 +19,7 @@ torch::Tensor simple_spmm(
     TORCH_CHECK(A.size(0) == A.size(1), "A must be square");
     TORCH_CHECK(B.sizes() == A.sizes(), "A and B shapes must match");
 
-    return simple_spgemm_dense_cuda(
+    return simple_spgemm_csr_cuda(
         A.crow_indices().contiguous(),
         A.col_indices().contiguous(),
         A.values().contiguous(),

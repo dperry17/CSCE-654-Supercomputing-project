@@ -52,7 +52,12 @@ def main(args):
     ms = 0
     p='results.csv'
     joules = 0
+    peak_mem = 0
     if version == 'triton':
+        run_triton_spgemm(A, B, m, device)
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+        base = torch.cuda.memory_allocated()
         s, e = (torch.cuda.Event(enable_timing=True) for _ in range(2))
         torch.cuda.synchronize()
         e0 = pynvml.nvmlDeviceGetTotalEnergyConsumption(h)
@@ -60,11 +65,16 @@ def main(args):
         rowptr, colind, values = run_triton_spgemm(A, B, m, device)
         e.record()
         torch.cuda.synchronize()
+        peak_mem = torch.cuda.memory_allocated() - base
         joules = (pynvml.nvmlDeviceGetTotalEnergyConsumption(h) - e0)/ 1e3
         ms = s.elapsed_time(e)
         C = torch.sparse_csr_tensor(rowptr, colind, values, size=(A.size(0), B.size(1)), device=A.device).to_dense()
         print(C)
     elif version == 'cusparse':
+        torch.sparse.mm(A, B)
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+        base = torch.cuda.memory_allocated()
         s, e = (torch.cuda.Event(enable_timing=True) for _ in range(2))
         torch.cuda.synchronize()
         e0 = pynvml.nvmlDeviceGetTotalEnergyConsumption(h)
@@ -72,10 +82,15 @@ def main(args):
         C = torch.sparse.mm(A, B)
         e.record()
         torch.cuda.synchronize()
+        peak_mem = torch.cuda.memory_allocated() - base
         joules = (pynvml.nvmlDeviceGetTotalEnergyConsumption(h) - e0)/ 1e3
         ms = s.elapsed_time(e)
-        print(C.to_dense())
+        print(C)
     elif version == 'cuda':
+        tilespgemm_cuda.spmm(A, B)
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+        base = torch.cuda.memory_allocated()
         s, e = (torch.cuda.Event(enable_timing=True) for _ in range(2))
         torch.cuda.synchronize()
         e0 = pynvml.nvmlDeviceGetTotalEnergyConsumption(h)
@@ -83,11 +98,13 @@ def main(args):
         C = tilespgemm_cuda.spmm(A, B)
         e.record()
         torch.cuda.synchronize()
+        peak_mem = torch.cuda.memory_allocated() - base
         joules = (pynvml.nvmlDeviceGetTotalEnergyConsumption(h) - e0)/ 1e3
         ms = s.elapsed_time(e)
         print(C)
     FLOPs = flops / ms
-    df = pd.DataFrame([{"version": args.v, "Matrix": args.A, "time(ms)": ms,"flops": FLOPs, "Joules": joules}])
+    df = pd.DataFrame([{"version": args.v, "Matrix": args.A, "time(ms)": ms
+                        ,"flops": FLOPs, "Joules": joules, "Peak memory(MiB)": peak_mem}])
     df.to_csv(p, mode='a')
 
 
