@@ -6,7 +6,7 @@ import numpy as np
 from pathlib import Path
 import sys
 HERE = Path(__file__).resolve().parent
-
+import pandas as pd
 import torch.utils.benchmark as benchmark
 from torch.utils.flop_counter import FlopCounterMode
 import pynvml
@@ -50,6 +50,7 @@ def main(args):
     B = A.clone()
     m = A.size(0)
     ms = 0
+    p='results.csv'
     joules = 0
     if version == 'triton':
         s, e = (torch.cuda.Event(enable_timing=True) for _ in range(2))
@@ -86,7 +87,8 @@ def main(args):
         ms = s.elapsed_time(e)
         print(C)
     FLOPs = flops / ms
-
+    df = pd.DataFrame([{"version": args.v, "Matrix": args.A, "time(ms)": ms,"flops": FLOPs, "Joules": joules}])
+    df.to_csv(p, mode='a')
 
 
 if __name__ == "__main__":
