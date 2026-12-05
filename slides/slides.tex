@@ -1,0 +1,201 @@
+\documentclass[aspectratio=169]{beamer}
+
+% Optional: choose a layout theme
+%\usetheme{Madrid}
+\usepackage{graphicx, algorithm, algpseudocodex, float, hyperref}
+% Sage-green palette
+\definecolor{SageGreen}{HTML}{8FAE8B}
+\definecolor{DarkSage}{HTML}{4F6F52}
+\definecolor{LightSage}{HTML}{E7F0E4}
+\definecolor{Cream}{HTML}{FAF8F1}
+\definecolor{Charcoal}{HTML}{2F3630}
+
+% Apply the palette
+\setbeamercolor{normal text}{fg=Charcoal,bg=Cream}
+\setbeamercolor{structure}{fg=DarkSage}
+
+\setbeamercolor{title}{fg=DarkSage}
+\setbeamercolor{subtitle}{fg=Charcoal}
+\setbeamercolor{author}{fg=Charcoal}
+\setbeamercolor{date}{fg=Charcoal}
+
+\setbeamercolor{frametitle}{fg=Cream,bg=DarkSage}
+\setbeamercolor{framesubtitle}{fg=Cream,bg=DarkSage}
+
+\setbeamercolor{palette primary}{fg=Cream,bg=DarkSage}
+\setbeamercolor{palette secondary}{fg=Charcoal,bg=SageGreen}
+\setbeamercolor{palette tertiary}{fg=Cream,bg=DarkSage}
+\setbeamercolor{palette quaternary}{fg=Charcoal,bg=LightSage}
+
+\setbeamercolor{block title}{fg=Cream,bg=DarkSage}
+\setbeamercolor{block body}{fg=Charcoal,bg=LightSage}
+
+\setbeamercolor{itemize item}{fg=DarkSage}
+\setbeamercolor{itemize subitem}{fg=SageGreen}
+\setbeamercolor{enumerate item}{fg=DarkSage}
+
+% Optional: remove navigation icons
+\setbeamertemplate{navigation symbols}{}
+
+\title{Sparse vs Dense Matrix Operations}
+\author{Darin Peries}
+\institute{Texas A\&m}
+\date{\today}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{What are Sparse Matices and why we care}
+  \begin{columns}[c]
+    \begin{column}{0.6\textwidth}
+        What makes a matrix Sparse?
+        \begin{itemize}
+            \item A matrix with a small number of non-zero entries (nnz)
+            \item Many redundant computations due to the number of zeros
+            \item can reduce storage size by only storing the nnz.
+        \end{itemize}
+        Need an algorithm to exploit the redundant computations.
+    \end{column}
+
+    \begin{column}{0.4\textwidth}
+        \begin{figure}
+        \raggedleft
+        \includegraphics[width=1.0\linewidth]{bcspwr08.png}
+        \caption{Taken from the SuiteSparse Sparse Matrix collection.}
+    \end{figure}
+    \end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Formats}
+    \begin{columns}[c]
+        \begin{column}{0.5\linewidth}
+            \begin{block}{Compressed Sparse Row (CSR)}
+            \begin{itemize}
+                \item Three arrays:
+                \begin{itemize}
+                    \item[-] row\_ptr: where each row starts (col\_idx[row\_ptr[i]]) and ends (col\_idx[row\_ptr[i+1]])
+                    \item[-] col\_idx: column index of each non-zero element
+                    \item[-] values: corresponding non-zero values.   
+                \end{itemize}
+                \item The non-zero elements can now be accessed in a consecutive manner.
+            \end{itemize}
+        \end{block}
+        \end{column}
+        \begin{column}{0.5\linewidth}
+            \begin{figure}
+                \raggedleft
+                \includegraphics[width=1.0\linewidth]{CSR.png}
+                \caption{CSR visualization from \href{https://matteding.github.io/2019/04/25/sparse-matrices/}{https://matteding.github.io/2019/04/25/sparse-matrices/}}
+            \end{figure}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Gustavson's Algorithm}
+
+    Runs in $O(nnz(A) \cdot \max\limits_{k}nnz(B_{k,:}))$ time.
+
+\begin{algorithm}[H]
+\caption{Gustavson's SpGEMM}
+\begin{algorithmic}[1]
+\Require $A \in \mathbb{R}^{m \times k}$ and
+         $B \in \mathbb{R}^{k \times n}$ in CSR format
+\Ensure $C \gets AB$
+
+\State Initialize an empty sparse matrix $C$
+
+\For{$i \gets 0$ to $m-1$}
+    \State $\mathit{acc} \gets$ empty accumulator
+    \ForAll{$(k, a_{ik}) \in A[i,:]$}
+        \ForAll{$(j, b_{kj}) \in B[k,:]$}
+            \State $\mathit{acc}[j] \gets
+            \mathit{acc}[j] + a_{ik} \cdot b_{kj}$
+        \EndFor
+    \EndFor
+    \ForAll{$j$ in $\mathit{acc}$}
+        \State Append $(j, \mathit{acc}[j])$ to row $i$ of $C$
+    \EndFor
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\end{frame}
+
+\begin{frame}{Optimization Problems}
+    Sparse Matrix Multiplication can fall into two cases. Sparse $\times$ Sparse and
+    Sparse $\times$ Dense.\\
+
+    \begin{columns}[c]
+        \begin{column}{0.5\textwidth}
+            \begin{block}{SpGEMM (Sparse $\times$ Sparse)}
+                \begin{itemize}
+                    \item Requires calculating the output structure for each row of the result matrix, which can be costly.
+                    \item Different accumulators can be used in Gustavson's algorithm based on the result structure of the row. 
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.5\textwidth}
+            \begin{block}{SpMM (Sparse $\times$ Dense)}
+                \begin{itemize}
+                    \item The memory access needs to be coalesced for the dense operand and the output matrix
+                    \item The computation becomes a load balancing problem between the blocks.
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Papers}
+    \begin{columns}[c]
+        \begin{column}{0.5\textwidth}
+            \begin{block}{Ocean: Fast Estimation-Based Sparse General Matrix-Matrix Multiplication on GPU}
+                \begin{itemize}
+                    \item Uses a hashing algorithm to cheaply estimate the structure of each row of the output matrix
+                    \item Rows are binned together based on pattern
+                    \item Creates a different accumulator for each type of row, dense bitmap for dense rows, hash set for sparse, and Exapand-Sort-Compact
+                    accumulator for hyper-sparse or small rows.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.5\textwidth}
+            \begin{block}{Design Principles for Sparse Matrix Multiplication on the GPU}
+                \begin{itemize}
+                    \item Uses row splitting (for large rows) and merging to baance the compute work load acrss the GPU blocks
+                    \item Main idea is to distribute the rows across all blocks equally
+                    \item Uses tiling after the work has been distributed to get coalesced mmeory access  
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Methodology and Experiments}
+    \begin{itemize}
+        \item Benchmark Triton SpGEMM and SpMM kernels, CuSparse SpGEMM and SpMM, and custom SpGEMM and SpMM kernels using matrices from the SuiteSparse Collection 
+        \item Use NVML library to get energy usage from each kernel and compare with dense kernels
+        \item Compare FLOPs with dense kernels
+    \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \center
+    Questions?
+\end{frame}
+
+\begin{frame}{Sources}
+Li, Y., \& Guidi, G. (2026). Ocean: Fast estimation-based sparse general matrix-matrix multiplication on
+GPU (2604.19004v1). arXiv. https://doi.org/10.1145/3797905.3807868
+
+Massimo, B., Alessandro, C., Pasqua, D. A., \& Giorgio, R. (2025). On the energy efficiency of sparse matrix
+computations on multi-GPU clusters (2510.02878v2). arXiv. https://arxiv.org/abs/2510.02878v2
+
+Yang, C., Buluc, A., \& Owens, J. D. (2018). Design principles for sparse matrix multiplication on the GPU.
+arXiv.Org. https://arxiv.org/abs/1803.08601
+\end{frame}
+
+
+\end{document}

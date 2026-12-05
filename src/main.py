@@ -1,31 +1,92 @@
 import argparse
 import scipy as sp
 import torch
-
 from triton_spgemm import run_triton_spgemm
 import numpy as np
+from pathlib import Path
+import sys
+HERE = Path(__file__).resolve().parent
+
+import torch.utils.benchmark as benchmark
+from torch.utils.flop_counter import FlopCounterMode
+import pynvml
+
+pynvml.nvmlInit()
+h = pynvml.nvmlDeviceGetHandleByIndex(0)
+
+extension_dir = (
+    HERE
+    / "cpp"
+    / "build"
+    / "lib.linux-x86_64-cpython-314"
+)
+sys.path.insert(0, str(extension_dir))
+import tilespgemm_cuda
+
+def spgemm_flops(A, B):
+    nnz_prow = np.diff(B.indptr)
+    return 2 * int(nnz_prow[A.indices].sum())
+
 
 def main(args):
     version = args.v
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    matrix = sp.io.mmread(args.A)
-    A = matrix.tocsr()
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    print(torch.cuda.get_device_name(0))
+    print("Loaded extension:", tilespgemm_cuda.__file__)
+    print("CUDA count:", torch.cuda.device_count())
+    print("Current CUDA device:", torch.cuda.current_device())
+    matrix = sp.io.mmread(args.A).tocsr()
+    flops = spgemm_flops(matrix, matrix)
+    matrix.sum_duplicates()
+    matrix.sort_indices()
+    A = matrix
     A = torch.sparse_csr_tensor(
-        torch.from_numpy(A.indptr.astype(np.int32, copy=False)),
-        torch.from_numpy(A.indices.astype(np.int32, copy=False)),
+        torch.from_numpy(A.indptr.astype(np.int64, copy=False)),
+        torch.from_numpy(A.indices.astype(np.int64, copy=False)),
         torch.from_numpy(A.data.astype(np.float32, copy=False)),
         size=A.shape,
         device=device,
     )
     B = A.clone()
     m = A.size(0)
+    ms = 0
+    joules = 0
     if version == 'triton':
+        s, e = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+        torch.cuda.synchronize()
+        e0 = pynvml.nvmlDeviceGetTotalEnergyConsumption(h)
+        s.record()
         rowptr, colind, values = run_triton_spgemm(A, B, m, device)
+        e.record()
+        torch.cuda.synchronize()
+        joules = (pynvml.nvmlDeviceGetTotalEnergyConsumption(h) - e0)/ 1e3
+        ms = s.elapsed_time(e)
         C = torch.sparse_csr_tensor(rowptr, colind, values, size=(A.size(0), B.size(1)), device=A.device).to_dense()
         print(C)
     elif version == 'cusparse':
-        C = torch.sparse.mm(A, B).to_dense()
+        s, e = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+        torch.cuda.synchronize()
+        e0 = pynvml.nvmlDeviceGetTotalEnergyConsumption(h)
+        s.record()
+        C = torch.sparse.mm(A, B)
+        e.record()
+        torch.cuda.synchronize()
+        joules = (pynvml.nvmlDeviceGetTotalEnergyConsumption(h) - e0)/ 1e3
+        ms = s.elapsed_time(e)
+        print(C.to_dense())
+    elif version == 'cuda':
+        s, e = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+        torch.cuda.synchronize()
+        e0 = pynvml.nvmlDeviceGetTotalEnergyConsumption(h)
+        s.record()
+        C = tilespgemm_cuda.spmm(A, B)
+        e.record()
+        torch.cuda.synchronize()
+        joules = (pynvml.nvmlDeviceGetTotalEnergyConsumption(h) - e0)/ 1e3
+        ms = s.elapsed_time(e)
         print(C)
+    FLOPs = flops / ms
+
 
 
 if __name__ == "__main__":
