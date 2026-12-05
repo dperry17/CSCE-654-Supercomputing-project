@@ -68,7 +68,7 @@ def main(args):
         peak_mem = torch.cuda.memory_allocated() - base
         joules = (pynvml.nvmlDeviceGetTotalEnergyConsumption(h) - e0)/ 1e3
         ms = s.elapsed_time(e)
-        C = torch.sparse_csr_tensor(rowptr, colind, values, size=(A.size(0), B.size(1)), device=A.device).to_dense()
+        C = torch.sparse_csr_tensor(rowptr, colind, values, size=(A.size(0), B.size(1)), device=A.device)
         print(C)
     elif version == 'cusparse':
         torch.sparse.mm(A, B)
